@@ -1,8 +1,12 @@
 import pandas as pd
-from preprocess import load_combined_data
-from models_improved import SRAIOTEnsembleImproved
+import sys
+from pathlib import Path
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ids.preprocess import DATA_DIR, load_splits
+from ids.evaluation import save_predictions, save_provenance
+from ids.models_improved import SRAIOTEnsembleImproved
 from sklearn.metrics import accuracy_score, confusion_matrix, classification_report
-from sklearn.model_selection import train_test_split
 import time
 import joblib
 import os
@@ -10,7 +14,7 @@ import argparse
 
 def calculate_metrics(y_true, y_pred):
     """计算准确率、敏感性和特异性"""
-    tn, fp, fn, tp = confusion_matrix(y_true, y_pred).ravel()
+    tn, fp, fn, tp = confusion_matrix(y_true, y_pred, labels=[0, 1]).ravel()
     sensitivity = tp / (tp + fn) if (tp + fn) > 0 else 0
     specificity = tn / (tn + fp) if (tn + fp) > 0 else 0
     accuracy = (tp + tn) / (tp + tn + fp + fn)
@@ -39,19 +43,17 @@ def main():
     parser.add_argument('--output_suffix', type=str, default='improved',
                        help='输出模型文件名后缀（默认improved）')
     
+    parser.add_argument("--focal-epochs", type=int, default=500)
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--train-fraction", type=float, default=1.0, help="Fraction of KDDTrain+; evaluate every KDDTest+ row")
+    parser.add_argument("--output-dir", type=Path, default=Path("results"))
     args = parser.parse_args()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
     
-    # 1. 加载数据并合并
-    print("正在加载并合并数据集 (KDDTrain+ & KDDTest+)...")
-    df, scaler, encoders = load_combined_data()
-    
-    # 按照论文要求：随机选取 5% 作为测试集，其余 95% 作为训练集
-    print("正在按照论文要求进行 95/5 随机划分...")
-    X = df.drop('label', axis=1)
-    y = df['label']
-    
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.05, random_state=42)
-    
+    X_train, X_test, y_train, y_test, scaler, encoders = load_splits(
+        args.data_dir, args.train_fraction, 42)
+    print("按 KDDTrain+ / KDDTest+ 文件分别训练与评估。")
     print(f"训练集规模: {len(X_train)}, 测试集规模: {len(X_test)}")
     print(f"训练集中正常样本: {(y_train == 0).sum()}, 攻击样本: {(y_train == 1).sum()}")
     print(f"测试集中正常样本: {(y_test == 0).sum()}, 攻击样本: {(y_test == 1).sum()}")
@@ -67,7 +69,7 @@ def main():
         use_focal_loss=args.use_focal_loss,
         use_adaboost=args.use_adaboost,
         focal_alpha=args.focal_alpha,
-        focal_gamma=args.focal_gamma
+        focal_gamma=args.focal_gamma, focal_epochs=args.focal_epochs
     )
     
     start_time = time.time()
@@ -77,12 +79,12 @@ def main():
     
     # 保存模型和预处理器以便仿真使用
     print("\n保存模型与预处理器中...")
-    model_filename = f'results/sraiot_ids_model_{args.output_suffix}.pkl'
+    model_filename = args.output_dir / f'sraiot_ids_model_{args.output_suffix}.pkl'
     model_data = {
         'model': ensemble,
         'scaler': scaler,
         'encoders': encoders,
-        'feature_cols': X.columns.tolist(),
+        'feature_cols': X_train.columns.tolist(),
         'use_focal_loss': args.use_focal_loss,
         'use_adaboost': args.use_adaboost
     }
@@ -102,6 +104,10 @@ def main():
         model_names = ["KNN", "SVM", "ANN", "Ensemble"]
         predictions = [knn_pred, svm_pred, ann_pred, y_pred_ensemble]
     
+    save_predictions(args.output_dir / f"predictions_{args.output_suffix}.csv.gz", y_test, dict(zip(model_names, predictions)))
+
+    save_provenance(args.output_dir / f"predictions_{args.output_suffix}.csv.gz", args.data_dir, len(X_train), len(X_test), args.train_fraction)
+
     # 4. 输出结果
     results = []
     for name, pred in zip(model_names, predictions):
@@ -123,7 +129,7 @@ def main():
     print("\n" + "="*60)
     print("集成模型混淆矩阵")
     print("="*60)
-    cm = confusion_matrix(y_test.values, y_pred_ensemble)
+    cm = confusion_matrix(y_test.values, y_pred_ensemble, labels=[0, 1])
     print(f"\n真实\\预测     正常(0)    攻击(1)")
     print(f"正常(0)      {cm[0,0]:8d}  {cm[0,1]:8d}")
     print(f"攻击(1)      {cm[1,0]:8d}  {cm[1,1]:8d}")
@@ -136,10 +142,9 @@ def main():
                               target_names=['正常', '攻击']))
     
     # 保存结果到CSV
-    results_csv = f'results/training_results_{args.output_suffix}.csv'
+    results_csv = args.output_dir / f'training_results_{args.output_suffix}.csv'
     results_df.to_csv(results_csv, index=False)
     print(f"\n结果已保存到: {results_csv}")
 
 if __name__ == "__main__":
     main()
-

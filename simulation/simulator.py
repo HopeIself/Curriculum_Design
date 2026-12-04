@@ -38,13 +38,18 @@ class SRAIOTSimulator:
 
         # 加载攻击流量样本 (用于模拟)
         try:
-            from ids.preprocess import load_combined_data
-            df, _, _ = load_combined_data()
+            from ids.preprocess import DATA_DIR, read_partition, transform_partition
+            raw = read_partition(DATA_DIR / "KDDTest+.txt")
+            if self.model is not None:
+                df = transform_partition(raw, self.scaler, self.encoders)
+                df["label"] = raw["label"]
+            else:
+                df = raw
             self.attack_samples = df[df['label'] == 1]
             self.normal_samples = df[df['label'] == 0]
             self.log("成功加载流量样本库")
         except Exception as e:
-            self.log(f"加载流量样本失败: {e}")
+            raise RuntimeError("Cannot load evaluation traffic. Run python -m ids.fetch_data.") from e
 
         # 随机指定恶意节点 (10%)
         self.malicious_ids = np.random.choice(range(num_nodes), size=int(num_nodes * 0.1), replace=False)
@@ -113,18 +118,18 @@ class SRAIOTSimulator:
             total, blocked, correct = self.simulate_traffic(step)
             
             # 4. 指标统计
-            acc = correct / total if total > 0 else 0
-            pdr = (total - blocked) / total if total > 0 else 0 # 模拟交付率
+            acc = correct / total if total else float("nan")
+            admitted = (total - blocked) / total if total else float("nan")
             
             active_nodes = len(self.env.get_active_nodes())
-            msg = f"Step {step}: 存活节点={active_nodes}, 簇={num_clusters}, 检测准确率={acc:.2%}, PDR={pdr:.2%}"
+            msg = f"Step {step}: 存活节点={active_nodes}, 簇={num_clusters}, 检测准确率={acc:.2%}, IDS 放行率={admitted:.2%}"
             self.log(msg)
             
             self.stats.append({
                 "step": step,
                 "active_nodes": active_nodes,
                 "detection_accuracy": acc,
-                "pdr": pdr,
+                "admitted_fraction": admitted,
                 "energy_mean": np.mean([n.energy for n in self.env.nodes])
             })
             

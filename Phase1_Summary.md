@@ -1,5 +1,7 @@
 # SRAIOT 复现第一阶段总结：集成学习 IDS 开发
 
+> 历史记录。下文的混合 95/5 划分、示例指标和进度状态来自旧版本。当前评估、独立对照和复现命令见[实测报告](Experiment_Analysis_Report.md)与[快速开始](QUICK_START.md)。
+
 ## 1. 目标回顾
 第一阶段的目标是复现论文中提出的基于集成学习（Ensemble Learning）的入侵检测系统（IDS）。该系统通过结合三种不同的机器学习模型（KNN, SVM, ANN），并利用多数投票机制（Majority Voting）来提高攻击检测的准确率。
 

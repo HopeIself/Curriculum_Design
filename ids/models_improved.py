@@ -98,6 +98,7 @@ class FocalLossANNClassifier:
         X = np.array(X)
         y = np.array(y).ravel()
         
+        torch.manual_seed(42)
         self.input_dim = X.shape[1]
         self.model = FocalLossANN(self.input_dim, self.hidden_dim, num_classes=2)
         self.model.to(self.device)
@@ -150,7 +151,7 @@ class SRAIOTEnsembleImproved:
     改进版SRAIOT集成模型
     支持Focal Loss ANN和AdaBoost
     """
-    def __init__(self, use_focal_loss=True, use_adaboost=True, focal_alpha=0.25, focal_gamma=2.0):
+    def __init__(self, use_focal_loss=True, use_adaboost=True, focal_alpha=0.25, focal_gamma=2.0, focal_epochs=500):
         """
         参数:
         use_focal_loss: 是否使用Focal Loss ANN替代标准ANN
@@ -165,16 +166,16 @@ class SRAIOTEnsembleImproved:
         self.knn = KNeighborsClassifier(n_neighbors=5, metric='euclidean')
         
         # SVM: Linear kernel
-        self.svm = SVC(kernel='linear', probability=True, verbose=False)
+        self.svm = SVC(kernel='linear', probability=False, random_state=42, verbose=False)
         
         # ANN: 根据配置选择标准ANN或Focal Loss ANN
         if use_focal_loss:
             self.ann = FocalLossANNClassifier(hidden_dim=10, alpha=focal_alpha, 
-                                             gamma=focal_gamma, max_iter=500, verbose=False)
+                                             gamma=focal_gamma, max_iter=focal_epochs, verbose=False)
         else:
             from sklearn.neural_network import MLPClassifier
             self.ann = MLPClassifier(hidden_layer_sizes=(10,), activation='logistic', 
-                                    solver='adam', max_iter=500, verbose=False)
+                                    solver='adam', max_iter=500, random_state=42, verbose=False)
         
         # AdaBoost: 使用决策树作为基分类器
         if use_adaboost:
@@ -183,7 +184,7 @@ class SRAIOTEnsembleImproved:
                 estimator=base_estimator,
                 n_estimators=50,
                 learning_rate=1.0,
-                algorithm='SAMME.R'
+                random_state=42
             )
         else:
             self.adaboost = None
@@ -235,4 +236,3 @@ class SRAIOTEnsembleImproved:
             return ensemble_pred, (knn_pred, svm_pred, ann_pred, adaboost_pred)
         else:
             return ensemble_pred, (knn_pred, svm_pred, ann_pred)
-

@@ -1,0 +1,13 @@
+{
+  "protocol": "KDDTrain+ / KDDTest+",
+  "sklearn": "1.7.2",
+  "seed": 42,
+  "train_rows": 125973,
+  "test_rows": 22544,
+  "train_fraction": 1.0,
+  "input_sha256": {
+    "KDDTrain+.txt": "1b86d2f957b33082081bba410fe129b475efebcc13c9014c3f447c8271aadf95",
+    "KDDTest+.txt": "fa46b0935342616aa83b7c2578db355b6a7aaabbc492248172c7a1e8b7ab8f84"
+  },
+  "predictions_sha256": "4889271a22ed75d5c3f6d01e24d2544972811a83acb31147f476d0077a57ba58"
+}

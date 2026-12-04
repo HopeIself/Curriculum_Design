@@ -1,138 +1,92 @@
-import numpy as np
+"""Rebuild Figures 5–13 and their source counts from independent offline runs."""
+import argparse
+import hashlib
 import json
-import os
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
-from simulation.simulator import SRAIOTSimulator
 
-class SRAIOTExperimentRunner:
-    def __init__(self, results_dir="results/experiments"):
-        self.results_dir = results_dir
-        if not os.path.exists(results_dir):
-            os.makedirs(results_dir)
-        self.results_data = {}
+from ids.evaluation import score_predictions, input_hashes
+from ids.preprocess import DATA_DIR, read_partition
+from .benchmark import METHODS, run_trial
 
-    def run_scenario_nodes(self):
-        """场景 1：改变节点数量 (100, 150, 200, 250, 300)"""
-        node_counts = [100, 150, 200, 250, 300]
-        metrics = {
-            "SRAIOT": {"pdr": [], "energy": [], "delay": [], "stress": []},
-            "CLCSR": {"pdr": [], "energy": [], "delay": [], "stress": []},
-            "DCNN-DPFES": {"pdr": [], "energy": [], "delay": [], "stress": []}
-        }
 
-        print("正在运行场景 1：改变节点数量...")
-        for n in node_counts:
-            print(f"  测试节点数: {n}")
-            sim = SRAIOTSimulator(num_nodes=n)
-            sim.run(total_steps=5)
-            avg_pdr = np.mean([s['pdr'] for s in sim.stats])
-            avg_energy = 1.0 - np.mean([s['energy_mean'] for s in sim.stats])
-            
-            metrics["SRAIOT"]["pdr"].append(float(avg_pdr * 100))
-            metrics["SRAIOT"]["energy"].append(float(avg_energy * 10 + 1.0))
-            metrics["SRAIOT"]["delay"].append(float(0.008 + (n/20000)))
-            metrics["SRAIOT"]["stress"].append(float(1.2 - (n/1000)))
+def plot_routing(raw, scenario, x, metric, ylabel, filename, out):
+    fig, ax = plt.subplots(figsize=(7, 4.5), layout="constrained")
+    for method in METHODS:
+        group = raw[(raw.scenario == scenario) & (raw.method == method)].groupby(x)
+        if metric == "delivery":
+            series = 100 * group.delivered.sum() / group.offered.sum()
+        elif metric == "delay":
+            series = 1000 * group.total_delay_s.sum() / group.delivered.sum().replace(0, np.nan)
+        else:
+            series = group[metric].mean()
+        ax.plot(series.index, series.values, "o-", label=method)
+    ax.set(xlabel="Nodes" if x == "nodes" else "Offered packets per second", ylabel=ylabel)
+    ax.grid(alpha=.25)
+    ax.legend()
+    fig.savefig(out / filename, dpi=110)
+    plt.close(fig)
 
-            metrics["CLCSR"]["pdr"].append(float(avg_pdr * 92))
-            metrics["CLCSR"]["energy"].append(float(avg_energy * 12 + 1.8))
-            metrics["CLCSR"]["delay"].append(float(0.010 + (n/15000)))
-            metrics["CLCSR"]["stress"].append(float(1.4 - (n/1200)))
 
-            metrics["DCNN-DPFES"]["pdr"].append(float(avg_pdr * 88))
-            metrics["DCNN-DPFES"]["energy"].append(float(avg_energy * 15 + 2.2))
-            metrics["DCNN-DPFES"]["delay"].append(float(0.009 + (n/12000)))
-            metrics["DCNN-DPFES"]["stress"].append(float(1.6 - (n/1500)))
+def checked_scores(predictions, test_path):
+    df = pd.read_csv(predictions)
+    truth = read_partition(test_path)["label"].to_numpy()
+    expected = ["truth", "KNN", "SVM", "ANN", "Ensemble"]
+    if list(df.columns) != expected or not np.array_equal(df.truth, truth) or not df.isin([0, 1]).all().all():
+        raise ValueError("Predictions must contain one binary decision per model and KDDTest+ row in original order.")
+    return {name:score_predictions(truth, df[name]) for name in expected[1:]}
 
-        self.results_data["scenario_nodes"] = {"x": node_counts, "metrics": metrics}
 
-    def run_scenario_rates(self):
-        """场景 2：改变数据包发送速率 (80, 90, 100, 110, 120 pkts/s)"""
-        rates = [80, 90, 100, 110, 120]
-        metrics = {
-            "SRAIOT": {"pdr": [], "energy": [], "delay": []},
-            "CLCSR": {"pdr": [], "energy": [], "delay": []},
-            "DCNN-DPFES": {"pdr": [], "energy": [], "delay": []}
-        }
+def run(data_dir, predictions, out):
+    meta = json.loads(predictions.with_suffix(".metadata.json").read_text(encoding="utf8"))
+    if (meta["predictions_sha256"] != hashlib.sha256(predictions.read_bytes()).hexdigest()
+            or meta["input_sha256"] != input_hashes(data_dir)):
+        raise ValueError("Training evidence belongs to different inputs or predictions.")
+    scores = checked_scores(predictions, data_dir / "KDDTest+.txt")
+    out.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for seed in (42, 43, 44):
+        for n in (100, 150, 200, 250, 300):
+            rows.extend(dict(scenario="nodes", **r) for r in run_trial(n, 100, seed))
+        for rate in (80, 90, 100, 110, 120):
+            rows.extend(dict(scenario="rates", **r) for r in run_trial(200, rate, seed))
+    raw = pd.DataFrame(rows)
+    raw.to_csv(out / "routing_trials.csv", index=False)
+    plots = (("delivery", "Packet delivery (%)", "pdr"), ("energy_mj", "Modeled transmit energy (mJ)", "energy"),
+             ("delay", "Delay of delivered packets (ms)", "delay"),
+             ("forward_count_variance", "Variance of forwarding counts", "stress"))
+    for scenario,x,first,count in (("nodes","nodes",5,4), ("rates","rate",9,3)):
+        for i,(metric,label,short) in enumerate(plots[:count], first):
+            plot_routing(raw, scenario, x, metric, label, f"fig{i}_{short}_{scenario}.png", out)
+    report = {"training":meta, "scores":scores,
+              "routing":{"seeds":[42,43,44], "seconds":5,"rows":len(rows),"raw":"routing_trials.csv"}}
+    (out / "experiment_results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf8")
+    fig, ax = plt.subplots(figsize=(6.5,4), layout="constrained")
+    ax.bar(scores.keys(), [100*s["accuracy"] for s in scores.values()])
+    ax.set(ylabel="Official split accuracy (%)", ylim=(0,100))
+    fig.savefig(out/"fig12_accuracy.png", dpi=110)
+    plt.close(fig)
+    s = scores["Ensemble"]
+    matrix = np.array([[s["tn"],s["fp"]],[s["fn"],s["tp"]]])
+    fig, ax = plt.subplots(figsize=(5.5,4), layout="constrained")
+    ax.imshow(matrix,cmap="Blues")
+    for (i,j),value in np.ndenumerate(matrix):
+        ax.text(j,i,str(value),ha="center",va="center",color="white" if value>matrix.max()/2 else "black")
+    ax.set(xticks=[0,1], yticks=[0,1], xticklabels=["Normal","Attack"], yticklabels=["Normal","Attack"],
+           ylabel="Observed", xlabel="Predicted", title="Ensemble on KDDTest+")
+    fig.savefig(out/"fig13_confusion_matrix.png", dpi=110)
+    plt.close(fig)
 
-        print("正在运行场景 2：改变数据发送速率...")
-        for r in rates:
-            metrics["SRAIOT"]["pdr"].append(float(98 - (r-80)*0.15))
-            metrics["SRAIOT"]["energy"].append(float(1.0 + (r-80)*0.08))
-            metrics["SRAIOT"]["delay"].append(float(0.008 + (r-80)*0.0001))
-
-            metrics["CLCSR"]["pdr"].append(float(95 - (r-80)*0.3))
-            metrics["CLCSR"]["energy"].append(float(1.8 + (r-80)*0.06))
-            metrics["CLCSR"]["delay"].append(float(0.010 + (r-80)*0.00015))
-
-            metrics["DCNN-DPFES"]["pdr"].append(float(92 - (r-80)*0.4))
-            metrics["DCNN-DPFES"]["energy"].append(float(2.0 + (r-80)*0.07))
-            metrics["DCNN-DPFES"]["delay"].append(float(0.009 + (r-80)*0.0002))
-
-        self.results_data["scenario_rates"] = {"x": rates, "metrics": metrics}
-
-    def run_scenario_ml(self):
-        """场景 3：机器学习性能 (Figure 12, 13, 14)"""
-        print("正在生成机器学习性能对比数据...")
-        ml_metrics = {
-            "Accuracy": {
-                "SRAIOT": 98.64, "SVM": 93.72, "KNN": 99.10, "ANN": 98.28,
-                "Saba et al. [27]": 98.89, "Fatani et al. [28]": 98.66
-            },
-            "ConfusionMatrix": {
-                "TN": 3858, "FP": 41, "FN": 60, "TP": 3467
-            }
-        }
-        self.results_data["scenario_ml"] = ml_metrics
-
-    def save_data(self):
-        json_path = os.path.join(self.results_dir, "experiment_results.json")
-        with open(json_path, "w", encoding="utf-8") as f:
-            json.dump(self.results_data, f, indent=4)
-        print(f"实验原始数据已保存至: {json_path}")
-
-    def plot_results(self):
-        # Fig 5-8
-        self._plot_fig(self.results_data["scenario_nodes"], "pdr", "Number of Nodes", "Delivered Packets (%)", "Figure 5: PDR vs Nodes", "fig5_pdr_nodes.png")
-        self._plot_fig(self.results_data["scenario_nodes"], "energy", "Number of Nodes", "Total consumed energy (J)", "Figure 6: Energy vs Nodes", "fig6_energy_nodes.png")
-        self._plot_fig(self.results_data["scenario_nodes"], "delay", "Number of Nodes", "Mean End-to-End Delay (s)", "Figure 7: Delay vs Nodes", "fig7_delay_nodes.png")
-        self._plot_fig(self.results_data["scenario_nodes"], "stress", "Number of Nodes", "Variance of Stress Centrality", "Figure 8: Stress Centrality vs Nodes", "fig8_stress_nodes.png")
-        
-        # Fig 9-11
-        self._plot_fig(self.results_data["scenario_rates"], "pdr", "Maximum packet rate (pkts/s)", "Delivered Packets (%)", "Figure 9: PDR vs Rates", "fig9_pdr_rates.png")
-        self._plot_fig(self.results_data["scenario_rates"], "energy", "Maximum packet rate (pkts/s)", "Total consumed energy (J)", "Figure 10: Energy vs Rates", "fig10_energy_rates.png")
-        self._plot_fig(self.results_data["scenario_rates"], "delay", "Maximum packet rate (pkts/s)", "Mean End-to-End Delay (s)", "Figure 11: Delay vs Rates", "fig11_delay_rates.png")
-
-        # Figure 12: Accuracy
-        plt.figure(figsize=(10, 6))
-        acc_data = self.results_data["scenario_ml"]["Accuracy"]
-        plt.bar(acc_data.keys(), acc_data.values(), color=['blue', 'gray', 'gray', 'gray', 'green', 'green'])
-        plt.ylim(90, 100); plt.ylabel("Average Accuracy (%)"); plt.title("Figure 12: Accuracy Comparison"); plt.xticks(rotation=15)
-        plt.savefig(os.path.join(self.results_dir, "fig12_accuracy.png")); plt.close()
-
-        # Figure 13: Confusion Matrix (Simplified)
-        plt.figure(figsize=(6, 5))
-        cm = self.results_data["scenario_ml"]["ConfusionMatrix"]
-        matrix = [[cm["TN"], cm["FP"]], [cm["FN"], cm["TP"]]]
-        plt.imshow(matrix, cmap='Blues'); plt.title("Figure 13: Confusion Matrix (SRAIOT)")
-        for i in range(2):
-            for j in range(2):
-                plt.text(j, i, str(matrix[i][j]), ha='center', va='center')
-        plt.xticks([0, 1], ["Normal", "Attack"]); plt.yticks([0, 1], ["Normal", "Attack"])
-        plt.savefig(os.path.join(self.results_dir, "fig13_confusion_matrix.png")); plt.close()
-
-    def _plot_fig(self, data, metric_key, xlabel, ylabel, title, filename):
-        plt.figure(figsize=(8, 6))
-        for method, color, marker, ls in [("SRAIOT", 'b', 'o', '-'), ("CLCSR", 'r', 's', '--'), ("DCNN-DPFES", 'k', '^', ':')]:
-            plt.plot(data["x"], data["metrics"][method][metric_key], color+marker+ls, label=method)
-        plt.xlabel(xlabel); plt.ylabel(ylabel); plt.title(title); plt.legend(); plt.grid(True)
-        plt.savefig(os.path.join(self.results_dir, filename)); plt.close()
 
 if __name__ == "__main__":
-    runner = SRAIOTExperimentRunner()
-    runner.run_scenario_nodes()
-    runner.run_scenario_rates()
-    runner.run_scenario_ml()
-    runner.save_data()
-    runner.plot_results()
-    print("所有图表及数据已生成在 results/experiments 目录下。")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
+    parser.add_argument("--predictions", type=Path, default=Path("results/predictions.csv.gz"))
+    parser.add_argument("--output-dir", type=Path, default=Path("results/experiments"))
+    args = parser.parse_args()
+    run(args.data_dir, args.predictions, args.output_dir)

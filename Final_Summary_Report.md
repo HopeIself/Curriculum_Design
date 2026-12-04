@@ -1,5 +1,7 @@
 # SRAIOT 算法复现实验：最终总结报告
 
+> 历史记录。下文的混合 95/5 划分、示例指标和进度状态来自旧版本。当前评估、独立对照和复现命令见[实测报告](Experiment_Analysis_Report.md)与[快速开始](QUICK_START.md)。
+
 ## 1. 复现目标完成情况
 本项目成功复现了论文《Secure routing in the Internet of Things (IoT) with intrusion detection capability based on software-defined networking (SDN) and Machine Learning techniques》的核心成果。
 
@@ -23,4 +25,3 @@
 
 ## 4. 复现心得
 通过本次复现发现，SRAIOT 的成功关键在于 **SDN 的分治思想**：将大型 IoT 网络拆分为小的子网，使得原本计算昂贵的集成学习模型可以在子网控制器（Cluster Head）上高效运行，从而在不消耗终端节点过多能量的前提下，实现了极高的安全性。
-

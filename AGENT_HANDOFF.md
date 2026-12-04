@@ -1,5 +1,7 @@
 # Agent交接文档 - SRAIOT模型改进项目
 
+> 历史记录。下文的混合 95/5 划分、示例指标和进度状态来自旧版本。当前评估、独立对照和复现命令见[实测报告](Experiment_Analysis_Report.md)与[快速开始](QUICK_START.md)。
+
 ## 项目背景
 
 这是一个复现论文《Secure routing in the Internet of Things (IoT) with intrusion detection capability based on software-defined networking (SDN) and Machine Learning techniques》(SRAIOT)的项目。
@@ -203,5 +205,3 @@ python ids/train_improved.py --focal_alpha 0.5 --focal_gamma 3.0
 
 **最后更新**: 2025年1月
 **状态**: 核心功能已完成，等待对比测试脚本
-
-

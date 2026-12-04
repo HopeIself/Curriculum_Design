@@ -1,0 +1,4 @@
+__pycache__/
+archive/KDDTrain+.txt
+archive/KDDTest+.txt
+results/*.pkl
