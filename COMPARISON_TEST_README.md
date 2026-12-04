@@ -1,5 +1,7 @@
 # 模型对比测试脚本使用说明
 
+> 历史记录。下文的混合 95/5 划分、示例指标和进度状态来自旧版本。当前评估、独立对照和复现命令见[实测报告](Experiment_Analysis_Report.md)与[快速开始](QUICK_START.md)。
+
 ## 概述
 
 `ids/compare_models.py` 是一个全面的对比测试脚本，用于比较原始SRAIOT模型和改进模型（使用Focal Loss和AdaBoost）的性能。
@@ -153,4 +155,3 @@ python ids/train_improved.py --use_focal_loss False
 - `ids/train.py`: 原始模型训练脚本
 - `ids/train_improved.py`: 改进模型训练脚本
 - `IMPROVEMENTS.md`: 改进方法详细说明
-

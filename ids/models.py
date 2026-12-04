@@ -10,11 +10,11 @@ class SRAIOTEnsemble:
         
         # SVM: Linear kernel. 设置 verbose=True 以观察进度
         # 注意：对于 12万条数据，SVC 的训练会非常缓慢
-        self.svm = SVC(kernel='linear', probability=True, verbose=True)
+        self.svm = SVC(kernel='linear', probability=False, random_state=42, verbose=False)
         
         # ANN: 10 neurons hidden layer. 设置 verbose=True 以观察迭代进度
         self.ann = MLPClassifier(hidden_layer_sizes=(10,), activation='logistic', 
-                                 solver='adam', max_iter=500, verbose=True)
+                                 solver='adam', max_iter=500, random_state=42, verbose=False)
         
     def train(self, X_train, y_train):
         from tqdm import tqdm
@@ -43,4 +43,3 @@ class SRAIOTEnsemble:
         ensemble_pred = (np.sum(preds, axis=1) >= 2).astype(int)
         
         return ensemble_pred, (knn_pred, svm_pred, ann_pred)
-

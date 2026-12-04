@@ -1,8 +1,8 @@
+from pathlib import Path
+
 import pandas as pd
-import numpy as np
-import os
-import requests
-from sklearn.preprocessing import MinMaxScaler, LabelEncoder
+from sklearn.model_selection import train_test_split
+from sklearn.preprocessing import MinMaxScaler, OrdinalEncoder
 
 # NSL-KDD 字段名称
 COL_NAMES = [
@@ -15,44 +15,50 @@ COL_NAMES = [
     "dst_host_srv_serror_rate", "dst_host_rerror_rate", "dst_host_srv_rerror_rate", "label", "difficulty_level"
 ]
 
-DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "archive")
+DATA_DIR = Path(__file__).resolve().parents[1] / "archive"
+CATEGORIES = ["protocol_type", "service", "flag"]
 
-def load_combined_data():
-    """加载并合并训练集与测试集，统一预处理"""
-    train_path = os.path.join(DATA_DIR, "KDDTrain+.txt")
-    test_path = os.path.join(DATA_DIR, "KDDTest+.txt")
-    
-    df_train = pd.read_csv(train_path, names=COL_NAMES, header=None)
-    df_test = pd.read_csv(test_path, names=COL_NAMES, header=None)
-    df = pd.concat([df_train, df_test], axis=0)
-    
-    # 丢弃不需要的 difficulty_level
-    df.drop('difficulty_level', axis=1, inplace=True)
-    
-    # 将标签映射为二分类
-    df['label'] = df['label'].apply(lambda x: 0 if x == 'normal' else 1)
-    
-    # 对类别特征进行编码
-    cat_cols = ['protocol_type', 'service', 'flag']
+
+def read_partition(path):
+    frame = pd.read_csv(path, header=None)
+    if frame.shape[1] != len(COL_NAMES) or frame.isna().any().any():
+        raise ValueError(f"{path}: expected 43 populated NSL-KDD columns. Run python -m ids.fetch_data.")
+    frame.columns = COL_NAMES
+    frame = frame.drop(columns="difficulty_level")
+    frame["label"] = frame["label"].ne("normal").astype("int8")
+    return frame
+
+
+def transform_partition(frame, scaler, encoders):
+    X = frame.drop(columns="label").copy()
+    for col in CATEGORIES:
+        encoder = encoders[col]
+        if isinstance(encoder, OrdinalEncoder):
+            X[col] = encoder.transform(X[[col]]).ravel()
+        else:
+            # Compatibility with LabelEncoder instances in existing saved models.
+            X[col] = X[col].map(dict(zip(encoder.classes_, range(len(encoder.classes_))))).fillna(-1)
+    return pd.DataFrame(scaler.transform(X), columns=X.columns, index=X.index)
+
+
+def load_splits(data_dir=DATA_DIR, train_fraction=1.0, seed=42):
+    if not 0 < train_fraction <= 1:
+        raise ValueError("train_fraction must be in (0, 1]")
+    train = read_partition(Path(data_dir) / "KDDTrain+.txt")
+    test = read_partition(Path(data_dir) / "KDDTest+.txt")
+    if train_fraction < 1:
+        train, _ = train_test_split(train, train_size=train_fraction, stratify=train["label"], random_state=seed)
+    features = train.drop(columns="label").copy()
     encoders = {}
-    for col in cat_cols:
-        le = LabelEncoder()
-        df[col] = le.fit_transform(df[col])
-        encoders[col] = le
-        
-    # 数值特征归一化
-    num_cols = df.columns.drop('label')
-    scaler = MinMaxScaler()
-    df[num_cols] = scaler.fit_transform(df[num_cols])
-    
-    return df, scaler, encoders
+    for col in CATEGORIES:
+        encoder = OrdinalEncoder(handle_unknown="use_encoded_value", unknown_value=-1)
+        features[col] = encoder.fit_transform(features[[col]]).ravel()
+        encoders[col] = encoder
+    scaler = MinMaxScaler().fit(features)
+    return (transform_partition(train, scaler, encoders), transform_partition(test, scaler, encoders),
+            train["label"], test["label"], scaler, encoders)
+
 
 if __name__ == "__main__":
-    train_df = load_and_preprocess_data(is_train=True)
-    print(f"训练集形状: {train_df.shape}")
-    print(train_df['label'].value_counts())
-    
-    test_df = load_and_preprocess_data(is_train=False)
-    print(f"测试集形状: {test_df.shape}")
-    print(test_df['label'].value_counts())
-
+    x_train, x_test, *_ = load_splits()
+    print(f"KDDTrain+: {len(x_train)} rows. KDDTest+: {len(x_test)} rows.")

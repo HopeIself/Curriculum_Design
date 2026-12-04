@@ -6,11 +6,14 @@
 import argparse
 import pandas as pd
 import numpy as np
-from preprocess import load_combined_data
-from models import SRAIOTEnsemble
-from models_improved import SRAIOTEnsembleImproved
+import sys
+from pathlib import Path
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ids.preprocess import DATA_DIR, load_splits
+from ids.models import SRAIOTEnsemble
+from ids.models_improved import SRAIOTEnsembleImproved
 from sklearn.metrics import accuracy_score, confusion_matrix, classification_report
-from sklearn.model_selection import train_test_split
 import time
 import os
 from datetime import datetime
@@ -89,9 +92,8 @@ def train_and_evaluate_model(model, model_name, X_train, X_test, y_train, y_test
 def parse_args():
     parser = argparse.ArgumentParser(description="SRAIOT模型对比测试")
     parser.add_argument("--sample-fraction", type=float, default=0.3,
-                        help="使用数据集的比例（0-1），默认0.3以加快对比速度")
-    parser.add_argument("--test-size", type=float, default=0.05,
-                        help="测试集比例，默认0.05")
+                        help="使用训练文件 KDDTrain+ 的比例（0-1），默认0.3以加快对比速度")
+    parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--random-state", type=int, default=42,
                         help="随机种子，默认42")
     parser.add_argument("--skip-full", action="store_true",
@@ -105,30 +107,13 @@ def main():
     print("SRAIOT模型对比测试")
     print("对比原始模型和改进模型（Focal Loss + AdaBoost）的效果")
     print("="*60)
-    print(f"运行参数: sample_fraction={args.sample_fraction}, test_size={args.test_size}, random_state={args.random_state}")
+    print(f"运行参数: sample_fraction={args.sample_fraction}, random_state={args.random_state}")
     
     # 1. 加载数据（使用固定的随机种子确保公平对比）
     print("\n正在加载数据...")
-    df, scaler, encoders = load_combined_data()
-    
-    X = df.drop('label', axis=1)
-    y = df['label']
+    X_train, X_test, y_train, y_test, _, _ = load_splits(
+        args.data_dir, args.sample_fraction, args.random_state)
 
-    if not 0 < args.sample_fraction <= 1:
-        raise ValueError("sample_fraction 必须在 (0, 1] 之间")
-
-    if args.sample_fraction < 1:
-        print(f"使用数据子集进行快速对比（比例={args.sample_fraction:.2f}）")
-        X, _, y, _ = train_test_split(
-            X, y, test_size=1 - args.sample_fraction,
-            random_state=args.random_state, stratify=y
-        )
-    
-    # 使用相同的随机种子划分数据
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=args.test_size, random_state=args.random_state, stratify=y
-    )
-    
     print(f"训练集规模: {len(X_train)}")
     print(f"测试集规模: {len(X_test)}")
     print(f"训练集中 - 正常样本: {(y_train == 0).sum()}, 攻击样本: {(y_train == 1).sum()}")
@@ -334,4 +319,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
