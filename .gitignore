@@ -1,0 +1,11 @@
+__pycache__/
+archive/KDDTrain+.txt
+archive/KDDTest+.txt
+results/*.pkl
+
+*.py[cod]
+.DS_Store
+.env*
+*.log
+AGENT_HANDOFF.md
+archive/legacy-reports/
